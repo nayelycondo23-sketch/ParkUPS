@@ -1,0 +1,101 @@
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - parkups_datos:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - red_parkups
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  central:
+    build:
+      context: .
+      dockerfile: central/Dockerfile
+    env_file:
+      - .env
+    environment:
+      HOST: 0.0.0.0
+      PORT_TCP: 5000
+      PORT_ADMIN: 5003
+      PORT_UDP: 5002
+    ports:
+      - "5003:5003/tcp"
+      - "5002:5002/udp"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - red_parkups
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 5000), 3); s.close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  garita:
+    build:
+      context: .
+      dockerfile: garita/Dockerfile
+    environment:
+      CENTRAL_HOST: central
+      PORT_TCP: 5000
+      PORT_UDP: 5002
+      ZONA: A
+      TASA: 2
+    depends_on:
+      central:
+        condition: service_healthy
+    networks:
+      - red_parkups
+    restart: unless-stopped
+
+  panel:
+    build:
+      context: .
+      dockerfile: panel/Dockerfile
+    environment:
+      CENTRAL_HOST: central
+      PORT_UDP: 5002
+    depends_on:
+      central:
+        condition: service_healthy
+    networks:
+      - red_parkups
+    restart: unless-stopped
+
+  admin:
+    build:
+      context: .
+      dockerfile: admin/Dockerfile
+    env_file:
+      - .env
+    environment:
+      CENTRAL_HOST: central
+      PORT_ADMIN: 5003
+    profiles:
+      - admin
+    depends_on:
+      central:
+        condition: service_healthy
+    networks:
+      - red_parkups
+
+volumes:
+  parkups_datos:
+
+networks:
+  red_parkups:
+    driver: bridge
